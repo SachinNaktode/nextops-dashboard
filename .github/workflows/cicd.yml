@@ -13,6 +13,11 @@ on:
     branches:
       - develop
       - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
 
   workflow_dispatch:
 
@@ -75,9 +80,6 @@ jobs:
       - name: Build React Application
         run: npm run build
 
-      - name: Verify Build
-        run: ls -la dist/
-
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -85,11 +87,33 @@ jobs:
           path: dist/
           retention-days: 5
 
-  # JOB 3: DEPLOY TO DEV VM
+  # JOB 3: DOWNLOAD ARTIFACT
+  download-artifact:
+    name: Download Build Artifact
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nextops-dashboard-build
+          path: dist/
+
+      - name: Verify Artifact
+        run: ls -la dist/
+
+  # JOB 4: DEPLOY TO DEV VM
   deploy-dev:
     name: Deploy Dashboard to Dev VM
-    needs: build
-    if: always() && needs.build.result == 'success'
+    needs: download-artifact
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'develop' &&
+      github.event.pull_request.head.ref == 'features'
+
     runs-on: ubuntu-latest
 
     steps:
@@ -98,9 +122,6 @@ jobs:
         with:
           name: nextops-dashboard-build
           path: dist/
-
-      - name: Verify Artifact
-        run: ls -la dist/
 
       - name: Install and Start Nginx
         uses: appleboy/ssh-action@v1.2.2
