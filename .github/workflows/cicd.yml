@@ -13,13 +13,6 @@ on:
     branches:
       - develop
       - main
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - closed
-
-  workflow_dispatch:
 
 jobs:
 
@@ -107,13 +100,7 @@ jobs:
   deploy-dev:
     name: Deploy Dashboard to Dev VM
     needs: download-artifact
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.action == 'closed' &&
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref == 'develop' &&
-      github.event.pull_request.head.ref == 'features'
-
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
 
     steps:
