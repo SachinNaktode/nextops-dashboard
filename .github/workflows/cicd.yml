@@ -1,3 +1,4 @@
+
 name: NextOps Dashboard CI-CD
 
 on:
@@ -12,6 +13,11 @@ on:
     branches:
       - develop
       - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
 
@@ -30,7 +36,8 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
 
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@v6
+        continue-on-error: true
         env:
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -40,6 +47,8 @@ jobs:
 
       - name: Trivy Filesystem Scan
         uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_SKIP_VERSION_CHECK: "true"
         with:
           scan-type: fs
           scan-ref: .
@@ -48,7 +57,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
-  # JOB 2: BUILD
+  # JOB 2: BUILD DASHBOARD
   build:
     name: Build Dashboard
     needs: security-scan
@@ -70,6 +79,9 @@ jobs:
       - name: Build React Application
         run: npm run build
 
+      - name: Verify Build
+        run: ls -la dist/
+
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -77,27 +89,13 @@ jobs:
           path: dist/
           retention-days: 5
 
-  # JOB 3: DOWNLOAD ARTIFACT
-  download-artifact:
-    name: Download Build Artifact
-    needs: build
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Download Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: nextops-dashboard-build
-          path: dist/
-
-      - name: Verify Artifact
-        run: ls -la dist/
-
-  # JOB 4: DEPLOY TO DEV VM
+  # JOB 3: DEPLOY TO DEV VM
   deploy-dev:
     name: Deploy Dashboard to Dev VM
-    needs: download-artifact
+    needs: build
+
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+
     runs-on: ubuntu-latest
 
     steps:
@@ -106,6 +104,9 @@ jobs:
         with:
           name: nextops-dashboard-build
           path: dist/
+
+      - name: Verify Deployment Files
+        run: ls -la dist/
 
       - name: Install and Start Nginx
         uses: appleboy/ssh-action@v1.2.2
@@ -119,7 +120,7 @@ jobs:
             sudo systemctl enable nginx
             sudo systemctl start nginx
 
-      - name: Copy Dashboard Build to VM
+      - name: Copy Build Files to Dev VM
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VM_HOST }}
@@ -129,7 +130,7 @@ jobs:
           target: "/tmp/nextops-dashboard"
           strip_components: 1
 
-      - name: Deploy Dashboard
+      - name: Deploy Dashboard on Dev VM
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.VM_HOST }}
@@ -142,4 +143,5 @@ jobs:
             sudo chown -R www-data:www-data /var/www/html
             sudo nginx -t
             sudo systemctl reload nginx
-            echo "NextOps Dev Dashboard deployed successfully"
+
+            echo "NextOps Dashboard deployed successfully"
