@@ -5,13 +5,13 @@ on:
   push:
     branches:
       - features
-      - develop
+      - devlop
       - main
       - 'release/**'
 
   pull_request:
     branches:
-      - develop
+      - devlop
       - main
 
   workflow_dispatch:
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
 
-  # JOB 1: SECURITY SCANNING
+  # STAGE 1: SECURITY SCANNING
   security-scan:
     name: Security Scanning
     runs-on: ubuntu-latest
@@ -57,7 +57,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
-  # JOB 2: BUILD DASHBOARD
+  # STAGE 2: BUILD DASHBOARD
   build:
     name: Build Dashboard
     needs: security-scan
@@ -89,12 +89,30 @@ jobs:
           path: dist/
           retention-days: 5
 
-  # JOB 3: DEPLOY TO DEV VM
+  # STAGE 3: DOWNLOAD BUILD ARTIFACT
+  download-artifact:
+    name: Download Build Artifact
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nextops-dashboard-build
+          path: dist/
+
+      - name: Verify Artifact
+        run: |
+          echo "Downloaded artifact successfully"
+          ls -la dist/
+
+  # STAGE 4: DEPLOY TO DEV VM
   deploy-dev:
     name: Deploy Dashboard to Dev VM
-    needs: build
+    needs: download-artifact
 
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/devlop'
 
     runs-on: ubuntu-latest
 
@@ -104,9 +122,6 @@ jobs:
         with:
           name: nextops-dashboard-build
           path: dist/
-
-      - name: Verify Deployment Files
-        run: ls -la dist/
 
       - name: Install and Start Nginx
         uses: appleboy/ssh-action@v1.2.2
@@ -130,7 +145,7 @@ jobs:
           target: "/tmp/nextops-dashboard"
           strip_components: 1
 
-      - name: Deploy Dashboard on Dev VM
+      - name: Deploy Dashboard
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.VM_HOST }}
@@ -143,5 +158,4 @@ jobs:
             sudo chown -R www-data:www-data /var/www/html
             sudo nginx -t
             sudo systemctl reload nginx
-
             echo "NextOps Dashboard deployed successfully"
