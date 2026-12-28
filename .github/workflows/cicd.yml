@@ -16,7 +16,6 @@ on:
 
   workflow_dispatch:
 
-# GitHub Token Permissions
 permissions:
   contents: read
   pull-requests: write
@@ -37,13 +36,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      # GITLEAKS SECRET SCANNING
       - name: Gitleaks Scan
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # SONARQUBE CODE QUALITY SCANNING
       - name: SonarQube Scan
         uses: SonarSource/sonarqube-scan-action@v6
         continue-on-error: true
@@ -54,7 +51,6 @@ jobs:
           args: >
             -Dsonar.projectKey=nextops-dashboard
 
-      # TRIVY SECURITY SCANNING
       - name: Trivy Filesystem Scan
         uses: aquasecurity/trivy-action@v0.36.0
         env:
@@ -129,8 +125,19 @@ jobs:
 
   deploy-dev:
     name: Deploy Dashboard to Dev VM
-    needs: download-artifact
-    if: github.event_name == 'push' && github.ref == 'refs/heads/devlop'
+
+    needs:
+      - security-scan
+      - build
+      - download-artifact
+
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/devlop' &&
+      needs.security-scan.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.download-artifact.result == 'success'
+
     runs-on: ubuntu-latest
 
     steps:
@@ -140,26 +147,40 @@ jobs:
           name: nextops-dashboard-build
           path: dist/
 
-      # INSTALL NGINX ON DEV VM
+      # CHECK VM SECRETS
+      - name: Validate VM Secrets
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_PASSWORD: ${{ secrets.VM_PASSWORD }}
+        run: |
+          test -n "$VM_HOST" || (echo "VM_HOST secret is missing" && exit 1)
+          test -n "$VM_USER" || (echo "VM_USER secret is missing" && exit 1)
+          test -n "$VM_PASSWORD" || (echo "VM_PASSWORD secret is missing" && exit 1)
+          echo "VM secrets are configured"
+
+      # INSTALL NGINX
       - name: Install and Start Nginx
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           password: ${{ secrets.VM_PASSWORD }}
+          port: 22
           script: |
             sudo apt-get update
             sudo apt-get install -y nginx
             sudo systemctl enable nginx
             sudo systemctl start nginx
 
-      # COPY ARTIFACT TO DEV VM
+      # COPY BUILD FILES TO VM
       - name: Copy Build Files to Dev VM
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           password: ${{ secrets.VM_PASSWORD }}
+          port: 22
           source: "dist/*"
           target: "/tmp/nextops-dashboard"
           strip_components: 1
@@ -171,6 +192,7 @@ jobs:
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           password: ${{ secrets.VM_PASSWORD }}
+          port: 22
           script: |
             sudo mkdir -p /var/www/html
             sudo rm -rf /var/www/html/*
