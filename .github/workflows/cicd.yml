@@ -16,12 +16,17 @@ on:
 
   workflow_dispatch:
 
+# GitHub Token Permissions
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
 
-  # STAGE 1: SECURITY SCANNING
+  # =====================================
+  # JOB 1: SECURITY SCANNING
+  # =====================================
+
   security-scan:
     name: Security Scanning
     runs-on: ubuntu-latest
@@ -32,9 +37,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      # GITLEAKS SECRET SCANNING
       - name: Gitleaks Scan
         uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # SONARQUBE CODE QUALITY SCANNING
       - name: SonarQube Scan
         uses: SonarSource/sonarqube-scan-action@v6
         continue-on-error: true
@@ -45,6 +54,7 @@ jobs:
           args: >
             -Dsonar.projectKey=nextops-dashboard
 
+      # TRIVY SECURITY SCANNING
       - name: Trivy Filesystem Scan
         uses: aquasecurity/trivy-action@v0.36.0
         env:
@@ -57,7 +67,10 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
-  # STAGE 2: BUILD DASHBOARD
+  # =====================================
+  # JOB 2: BUILD APPLICATION
+  # =====================================
+
   build:
     name: Build Dashboard
     needs: security-scan
@@ -70,7 +83,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install Dependencies
@@ -89,7 +102,10 @@ jobs:
           path: dist/
           retention-days: 5
 
-  # STAGE 3: DOWNLOAD BUILD ARTIFACT
+  # =====================================
+  # JOB 3: DOWNLOAD ARTIFACT
+  # =====================================
+
   download-artifact:
     name: Download Build Artifact
     needs: build
@@ -102,18 +118,19 @@ jobs:
           name: nextops-dashboard-build
           path: dist/
 
-      - name: Verify Artifact
+      - name: Verify Downloaded Artifact
         run: |
-          echo "Downloaded artifact successfully"
+          echo "Artifact downloaded successfully"
           ls -la dist/
 
-  # STAGE 4: DEPLOY TO DEV VM
+  # =====================================
+  # JOB 4: DEPLOY TO DEV VM
+  # =====================================
+
   deploy-dev:
     name: Deploy Dashboard to Dev VM
     needs: download-artifact
-
     if: github.event_name == 'push' && github.ref == 'refs/heads/devlop'
-
     runs-on: ubuntu-latest
 
     steps:
@@ -123,6 +140,7 @@ jobs:
           name: nextops-dashboard-build
           path: dist/
 
+      # INSTALL NGINX ON DEV VM
       - name: Install and Start Nginx
         uses: appleboy/ssh-action@v1.2.2
         with:
@@ -135,6 +153,7 @@ jobs:
             sudo systemctl enable nginx
             sudo systemctl start nginx
 
+      # COPY ARTIFACT TO DEV VM
       - name: Copy Build Files to Dev VM
         uses: appleboy/scp-action@v0.1.7
         with:
@@ -145,6 +164,7 @@ jobs:
           target: "/tmp/nextops-dashboard"
           strip_components: 1
 
+      # DEPLOY APPLICATION
       - name: Deploy Dashboard
         uses: appleboy/ssh-action@v1.2.2
         with:
@@ -158,4 +178,5 @@ jobs:
             sudo chown -R www-data:www-data /var/www/html
             sudo nginx -t
             sudo systemctl reload nginx
+
             echo "NextOps Dashboard deployed successfully"
